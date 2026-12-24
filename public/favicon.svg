@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="stardance-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffd700"/>
+      <stop offset="100%" stop-color="#b8860b"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="24" fill="#1a1a2e"/>
+  <path d="M64 14 C64 14 80 26 76 46 L72 74 C72 94 56 94 56 74 L52 46 C48 26 64 14 64 14 Z"
+        fill="url(#stardance-gold)" stroke="#0f0f23" stroke-width="3"/>
+  <path d="M60 31 C60 31 68 36 64 51 C60 36 60 31 60 31 Z" fill="#fff8dc" opacity="0.85"/>
+  <circle cx="64" cy="104" r="16" fill="url(#stardance-gold)" opacity="0.85"/>
+</svg>

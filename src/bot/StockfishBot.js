@@ -44,9 +44,18 @@ export class StockfishBot {
   }
 
   async init() {
-    if (this.initPromise) return this.initPromise
+    // Healthy sessions cache the FULFILLED promise (idempotent init). A
+    // FAILED attempt cleans itself up via the .catch() below, so initPromise
+    // is either pending, fulfilled, or null — never a cached rejection.
+    if (this.initPromise) {
+      return this.initPromise
+    }
 
-    this.initPromise = (async () => {
+    const attempt = (async () => {
+      // A stale worker from a previous attempt would otherwise leak: always
+      // tear down before creating a fresh one.
+      this._disposeWorker()
+      this.ready = false
       this.worker = new Worker('/stockfish-worker.js')
 
       await new Promise((resolve, reject) => {
@@ -88,14 +97,41 @@ export class StockfishBot {
           this.workerError = err
           this.ready = false
           console.error('[Stockfish] Worker error:', err)
-          reject(err)
+          reject(err instanceof Error ? err : new Error('Stockfish worker failed to load'))
         }
 
         this.worker.postMessage('uci')
       })
     })()
 
-    return this.initPromise
+    // SELF-CLEAN ON FAILURE: drop the poisoned promise and kill the dead
+    // worker so the NEXT init() call makes a genuinely fresh attempt.
+    // (The old code cached the rejected promise forever — one transient
+    // failure, e.g. a missing wasm or a 10s timeout, meant every later
+    // init() re-threw the same stale error and the engine could never
+    // recover for the rest of the session.)
+    attempt.catch(() => {
+      if (this.initPromise === attempt) {
+        this.initPromise = null
+        this._disposeWorker()
+      }
+    })
+
+    this.initPromise = attempt
+    return attempt
+  }
+
+  // Tear down the current worker, if any. Safe to call when none exists.
+  _disposeWorker() {
+    if (this.worker) {
+      try {
+        this.worker.terminate()
+      } catch {
+        // A worker that is already dead must not break recovery
+      }
+      this.worker = null
+    }
+    this.ready = false
   }
 
   sendCommand(cmd) {
