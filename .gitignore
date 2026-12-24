@@ -4,9 +4,8 @@ node_modules/
 # Build output
 dist/
 
-# Large binary files
-public/stockfish-18-single.wasm
-public/stockfish.wasm
+# Large binary files (the wasm is copied here by scripts/setup-stockfish.js
+# on `npm install` — it is ~113 MB, over GitHub's 100 MB limit)
 public/stockfish-worker.wasm
 
 # Test artifacts

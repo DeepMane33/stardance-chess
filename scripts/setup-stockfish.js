@@ -5,19 +5,30 @@
  *
  * Why this exists:
  *   - public/stockfish-worker.js is a byte-copy of stockfish-18-single.js
- *     from the `stockfish` npm package, and its code fetches "stockfish.wasm"
- *     relative to itself.
+ *     from the `stockfish` npm package.
+ *   - When spawned WITHOUT a location hash (which is how StockfishBot
+ *     creates it: `new Worker('/stockfish-worker.js')`), the stockfish
+ *     worker derives its WASM URL from ITS OWN script URL:
+ *
+ *         u = location.origin +
+ *             location.pathname.replace(/\.js$/i, ".wasm")
+ *
+ *     i.e. /stockfish-worker.js  ->  /stockfish-worker.wasm.
+ *     (NOT "stockfish.wasm" — the minified source contains that string as
+ *     Emscripten's default, but locateFile/instantiateWasm override it with
+ *     the derived name. Copying the binary to the wrong name is exactly the
+ *     bug this script exists to prevent: Vite's SPA fallback answers
+ *     index.html for the missing URL, WebAssembly.compileStreaming dies
+ *     with "Incorrect response MIME type", and the console shows errors
+ *     while the bot silently degrades to FallbackBot after a 10s timeout.)
  *   - The .wasm file is ~113 MB, which exceeds GitHub's 100 MB file limit,
  *     so it is gitignored (see .gitignore) and is NOT in the repository.
- *   - Without this script, a fresh clone has no public/stockfish.wasm. Vite
- *     then falls back to serving index.html for that URL, the worker dies
- *     with "Incorrect response MIME type", and the bot silently degrades to
- *     FallbackBot while logging errors to the console.
+ *   - Without this script, a fresh clone has no wasm at all.
  *
  * The script is idempotent, never fails an npm install (missing source just
  * prints a warning), and always pairs the worker with its matching build:
- *   public/stockfish-worker.js  ==  stockfish-18-single.js
- *   public/stockfish.wasm       ==  stockfish-18-single.wasm
+ *   public/stockfish-worker.js   ==  stockfish-18-single.js
+ *   public/stockfish-worker.wasm ==  stockfish-18-single.wasm
  *
  * Run manually:  node scripts/setup-stockfish.js
  * Run on install: wired up as the "postinstall" script in package.json.
@@ -29,6 +40,27 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /**
+ * The WASM filename a stockfish worker will fetch, derived from its own
+ * script name — a faithful mirror of the worker's runtime derivation:
+ *
+ *   u = decodeURIComponent(
+ *         location.hash.split(",")[0] ||
+ *         location.origin + location.pathname.replace(/\.js$/i, ".wasm"))
+ *
+ * StockfishBot spawns the worker without a hash, so the second branch wins
+ * and only the FILENAME (pathname) matters. Keeping this rule in ONE place
+ * (used as the default target below, and asserted against the real shipped
+ * worker by the tests) means renaming the worker file can never silently
+ * break the worker<->wasm pairing again.
+ *
+ * @param {string} workerName worker script filename, e.g. "stockfish-worker.js"
+ * @returns {string} the wasm filename it will request, e.g. "stockfish-worker.wasm"
+ */
+export function deriveWasmName(workerName) {
+  return workerName.replace(/\.js$/i, '.wasm')
+}
+
+/**
  * Ensure the WASM binary the shipped worker expects exists in targetDir.
  *
  * @param {object}   [options]
@@ -36,6 +68,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
  * @param {string}   [options.targetDir]  dir the dev server serves (public/)
  * @param {string}   [options.workerName] worker JS that must exist to be useful
  * @param {string}   [options.wasmName]   name the worker fetches
+ *                                         (default: derived from workerName,
+ *                                         mirroring the worker's own
+ *                                         location.pathname derivation)
  * @param {string}   [options.sourceName] matching build file to copy
  * @param {{log: Function, warn: Function}} [options.logger]
  * @returns {{copied: boolean, reason: string, source: string, target: string}}
@@ -44,7 +79,7 @@ export function setupStockfish({
   sourceDir = join(ROOT, 'node_modules', 'stockfish', 'bin'),
   targetDir = join(ROOT, 'public'),
   workerName = 'stockfish-worker.js',
-  wasmName = 'stockfish.wasm',
+  wasmName = deriveWasmName(workerName),
   sourceName = 'stockfish-18-single.wasm',
   logger = console
 } = {}) {
@@ -76,8 +111,11 @@ export function setupStockfish({
   const targetSize = targetExists ? statSync(target).size : -1
 
   // Already there and byte-identical in size → nothing to do (idempotent).
+  // Still log it: npm postinstall output is how a developer can confirm the
+  // engine asset is in place without opening public/.
   if (targetExists && targetSize === sourceSize) {
     result.reason = 'up-to-date'
+    logger.log(`[setup-stockfish] up-to-date: ${join(targetDir, wasmName)} already matches ${sourceName}`)
     return result
   }
 
