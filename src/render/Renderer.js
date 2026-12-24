@@ -145,42 +145,66 @@ export class Renderer {
   }
 
   renderGhostPieces(ctx, ghostPieces, captureEffects) {
-    // Draw shadows for ALL ghost pieces first (including particles)
+    // Draw shadows for ALL ghost pieces first (including particles).
+    // Each draw is isolated: one malformed ghost (bad radius, NaN transform)
+    // must never abort the rest of the frame — an exception thrown here used
+    // to propagate up through Renderer.render() and kill the game's render
+    // loop entirely, freezing the board while the game kept playing.
     for (const ghost of ghostPieces) {
       if (ghost && ghost.alpha > 0.01) {
-        ghost.drawShadow(ctx)
-        if (ghost.drawDust) ghost.drawDust(ctx)
+        this._safeDraw(ghost, 'shadow', () => {
+          ghost.drawShadow(ctx)
+          if (ghost.drawDust) ghost.drawDust(ctx)
+        })
       }
     }
 
     // Draw victim ghost (UNDER) – disappears before attacker lands
     const victimGhost = this.pieceRenderer.victimGhostPiece
     if (victimGhost && victimGhost.alpha > 0.01) {
-      if (captureEffects?.tier === CaptureTier.PAWN_SPLIT && captureEffects?.effect) {
-        this.renderSplitVictim(ctx, victimGhost, captureEffects.effect)
-      } else if (captureEffects?.tier === CaptureTier.QUEEN_SONIDO && captureEffects?.effect) {
-        this.renderSonidoSplit(ctx, victimGhost, captureEffects.effect)
-      } else if (captureEffects?.tier === CaptureTier.BISHOP_CUT && captureEffects?.effect) {
-        this.renderBishopSplit(ctx, victimGhost, captureEffects.effect)
-      } else {
-        victimGhost.draw(ctx)
-      }
+      this._safeDraw(victimGhost, 'victim', () => {
+        if (captureEffects?.tier === CaptureTier.PAWN_SPLIT && captureEffects?.effect) {
+          this.renderSplitVictim(ctx, victimGhost, captureEffects.effect)
+        } else if (captureEffects?.tier === CaptureTier.QUEEN_SONIDO && captureEffects?.effect) {
+          this.renderSonidoSplit(ctx, victimGhost, captureEffects.effect)
+        } else if (captureEffects?.tier === CaptureTier.BISHOP_CUT && captureEffects?.effect) {
+          this.renderBishopSplit(ctx, victimGhost, captureEffects.effect)
+        } else {
+          victimGhost.draw(ctx)
+        }
+      })
     }
 
     // Draw additional ghost particles from array (NOT attacker or victim)
     // These are impact debris / particles that should render UNDER the attacker
     for (const ghost of ghostPieces) {
       if (ghost && ghost.alpha > 0.01 && ghost.isParticle) {
-        ghost.draw(ctx)
+        this._safeDraw(ghost, 'particle', () => ghost.draw(ctx))
       }
     }
 
     // Draw attacker ghost (ON TOP) – the attacking queen
     const attackerGhost = this.pieceRenderer.ghostPiece
     if (attackerGhost && attackerGhost.alpha > 0.01) {
-      attackerGhost.drawTrail(ctx, attackerGhost.color)
-      if (attackerGhost.drawDust) attackerGhost.drawDust(ctx)
-      attackerGhost.draw(ctx)
+      this._safeDraw(attackerGhost, 'attacker', () => {
+        attackerGhost.drawTrail(ctx, attackerGhost.color)
+        if (attackerGhost.drawDust) attackerGhost.drawDust(ctx)
+        attackerGhost.draw(ctx)
+      })
+    }
+  }
+
+  // Run a single ghost draw; swallow (and rate-limit-log) any error so the
+  // frame always completes. The erroring ghost is simply skipped for this
+  // frame — the board and every other piece still render.
+  _safeDraw(ghost, label, drawFn) {
+    try {
+      drawFn()
+    } catch (err) {
+      ghost._drawErrors = (ghost._drawErrors || 0) + 1
+      if (ghost._drawErrors <= 2) {
+        console.warn(`[Renderer] ${label} ghost draw skipped (frame continues):`, err)
+      }
     }
   }
 
@@ -329,7 +353,19 @@ export class Renderer {
 
     // NEW: If we have a tiered capture effect object, delegate to its render method
     if (effects.effect && typeof effects.effect.render === 'function') {
-      const shake = effects.effect.render(ctx)
+      let shake = null
+      try {
+        shake = effects.effect.render(ctx)
+      } catch (err) {
+        // An effect that throws must not abort the frame (post-frame effects
+        // run AFTER the pieces are painted — killing the loop here froze the
+        // board on the next clear). Skip this effect for this frame instead.
+        effects.effect._renderErrors = (effects.effect._renderErrors || 0) + 1
+        if (effects.effect._renderErrors <= 2) {
+          console.warn('[Renderer] capture effect render skipped (frame continues):', err)
+        }
+        return
+      }
       // Apply shake offset if returned
       if (shake && (shake.shakeX || shake.shakeY)) {
         ctx.save()

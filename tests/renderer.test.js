@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { Renderer } from '../src/render/Renderer.js'
 import { CanvasRenderer } from '../src/render/CanvasRenderer.js'
 import { PieceRenderer } from '../src/render/PieceRenderer.js'
@@ -9,6 +9,7 @@ import { AnimationManager } from '../src/animation/AnimationManager.js'
 import { TimeController } from '../src/animation/TimeController.js'
 import { EventBus } from '../src/utils/EventBus.js'
 import { CaptureTier } from '../src/animation/CaptureAnimations.js'
+import { GhostPiece } from '../src/animation/GhostPiece.js'
 
 /**
  * Regression test for the "pieces vanish when moved" bug.
@@ -374,5 +375,398 @@ describe('Renderer never permanently hides pieces (vanish bug regression)', () =
       renderer.renderStaticPieces(engine, am.getCaptureEffects())
       expect(renderer._drawn.static).toBe(32)
     })
+  })
+})
+
+/**
+ * Regression tests for the SECOND vanish mechanism: a canvas call throwing
+ * INSIDE the render loop.
+ *
+ * Observed in the wild:
+ *   IndexSizeError: Failed to execute 'ellipse' on 'CanvasRenderingContext2D':
+ *   The major-axis radius provided (-123.303) is negative.
+ *     at GhostPiece.drawShadow (GhostPiece.js:85)
+ *     at Renderer.renderGhostPieces (Renderer.js:151)
+ *     at Game.loop (main.js:665)
+ *
+ * The exception propagated out of Game.loop, so requestAnimationFrame was
+ * never re-scheduled: the canvas froze (often on a frame where a capture
+ * blackout had already hidden every static piece → an EMPTY board), while
+ * the engine, clocks and sound kept running. From the player's perspective
+ * the pieces "vanished" ~20-35 moves into a bot game.
+ *
+ * These tests guarantee:
+ *   - GhostPiece draw methods NEVER throw, whatever garbage is in their
+ *     fields (negative / NaN / Infinity height, size, alpha, particle size).
+ *   - Renderer isolates every ghost and capture-effect draw: one bad draw
+ *     is skipped and logged, the rest of the frame still renders.
+ *   - AnimationManager clamps progress/elapsed into [0,1] so a negative
+ *     first-frame timestamp or a bogus duration can never produce the
+ *     negative ghost heights that fed the crash.
+ */
+
+/** Mirrors the browser: ellipse()/arc() throw IndexSizeError on negative radii,
+ *  and globalAlpha assignments outside [0,1] are silently IGNORED (which would
+ *  leave stale alpha on the context). */
+function makeStrictCtx() {
+  const ellipseCalls = []
+  const arcCalls = []
+  const alphaSets = []
+  let currentAlpha = 1
+  return {
+    ellipseCalls,
+    arcCalls,
+    alphaSets,
+    get globalAlpha() { return currentAlpha },
+    set globalAlpha(v) {
+      alphaSets.push(v)
+      if (Number.isFinite(v) && v >= 0 && v <= 1) currentAlpha = v
+      // out-of-range values are ignored, exactly like a real canvas
+    },
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: 'butt',
+    shadowColor: '',
+    shadowBlur: 0,
+    filter: 'none',
+    globalCompositeOperation: 'source-over',
+    canvas: { width: 800, height: 800 },
+    save() {},
+    restore() {},
+    beginPath() {},
+    closePath() {},
+    fill() {},
+    stroke() {},
+    fillRect() {},
+    clearRect() {},
+    rect() {},
+    clip() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    moveTo() {},
+    lineTo() {},
+    drawImage() {},
+    createLinearGradient() { return { addColorStop() {} } },
+    ellipse(cx, cy, rx, ry, rot, start, end) {
+      if (!(rx >= 0) || !(ry >= 0)) {
+        const err = new Error(`IndexSizeError: negative ellipse radius (${rx}, ${ry})`)
+        err.name = 'IndexSizeError'
+        throw err
+      }
+      ellipseCalls.push({ cx, cy, rx, ry })
+    },
+    arc(x, y, r) {
+      if (!(r >= 0)) {
+        const err = new Error(`IndexSizeError: negative arc radius (${r})`)
+        err.name = 'IndexSizeError'
+        throw err
+      }
+      arcCalls.push({ x, y, r })
+    }
+  }
+}
+
+describe('GhostPiece draw methods never throw (render-loop crash regression)', () => {
+  let pieceRenderer, ghost
+
+  beforeEach(() => {
+    const canvas = document.createElement('canvas')
+    const canvasRenderer = new CanvasRenderer(null, 800, 800)
+    pieceRenderer = new PieceRenderer(canvasRenderer)
+    ghost = new GhostPiece(pieceRenderer, Piece.PAWN, Color.WHITE, 100, 100, 53)
+  })
+
+  it('drawShadow survives the exact negative height that killed the loop (-15.4)', () => {
+    // -123.303 = 53 * (0.45 + height * 0.18)  →  height ≈ -15.4
+    ghost.height = -15.4
+    const ctx = makeStrictCtx()
+    expect(() => ghost.drawShadow(ctx)).not.toThrow()
+    expect(ctx.ellipseCalls).toHaveLength(1)
+    expect(ctx.ellipseCalls[0].rx).toBeGreaterThan(0)
+    expect(ctx.ellipseCalls[0].ry).toBeGreaterThan(0)
+    // Alpha must be sanitized too (canvas would ignore out-of-range values)
+    expect(ctx.globalAlpha).toBeGreaterThanOrEqual(0)
+    expect(ctx.globalAlpha).toBeLessThanOrEqual(1)
+  })
+
+  it('drawShadow survives NaN / Infinity / undefined fields', () => {
+    const ctx = makeStrictCtx()
+    ghost.height = NaN
+    ghost.size = NaN
+    ghost.x = NaN
+    ghost.y = NaN
+    ghost.shadowAlpha = NaN
+    expect(() => ghost.drawShadow(ctx)).not.toThrow()
+
+    ghost.height = -Infinity
+    ghost.size = -Infinity
+    ghost.shadowAlpha = 10
+    expect(() => ghost.drawShadow(ctx)).not.toThrow()
+    expect(ctx.ellipseCalls).toHaveLength(2)
+    expect(ctx.ellipseCalls[1].rx).toBeGreaterThan(0)
+
+    // A completely unset ghost (constructor defaults) also draws fine
+    const fresh = new GhostPiece(pieceRenderer, Piece.KNIGHT, Color.BLACK, 0, 0, 0)
+    expect(() => fresh.drawShadow(ctx)).not.toThrow()
+    expect(ctx.ellipseCalls[2].rx).toBeGreaterThan(0)
+  })
+
+  it('drawShadow keeps a visible shadow for a normal ghost (no over-clamping)', () => {
+    ghost.height = 1.2 // mid-jump
+    const ctx = makeStrictCtx()
+    ghost.drawShadow(ctx)
+    expect(ctx.ellipseCalls).toHaveLength(1)
+    const { rx, ry } = ctx.ellipseCalls[0]
+    // At height 1.2 the unclamped values are 53*(0.45+0.216)=35.3 and
+    // 53*0.055*1.72=5.0 — clamping must not change them.
+    expect(rx).toBeCloseTo(53 * (0.45 + 1.2 * 0.18), 5)
+    expect(ry).toBeCloseTo(53 * 0.055 * (1 + 1.2 * 0.6), 5)
+  })
+
+  it('drawDust never throws on negative / NaN particle radii', () => {
+    ghost.dustParticles = [
+      { x: 10, y: 10, size: -4, alpha: 0.5, color: '#fff' },
+      { x: NaN, y: 10, size: NaN, alpha: 0.5, color: '#fff' },
+      { x: 10, y: 10, size: 2, alpha: -1, color: '#fff' },
+      { x: 10, y: 10, size: 3, alpha: 0.4, color: '#fff' }
+    ]
+    const ctx = makeStrictCtx()
+    expect(() => ghost.drawDust(ctx)).not.toThrow()
+    // Negative/NaN radii skipped; the valid particle still draws
+    expect(ctx.arcCalls).toHaveLength(1)
+    expect(ctx.arcCalls[0].r).toBe(3)
+  })
+
+  it('drawTrail clamps alpha into [0,1] even with a negative height', () => {
+    ghost.height = -20 // would make (1 - height*0.5) = 11 → alpha ≫ 1
+    ghost.alpha = 1
+    ghost.trail = [
+      { x: 0, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 20 }, { x: 30, y: 30 }
+    ]
+    const ctx = makeStrictCtx()
+    expect(() => ghost.drawTrail(ctx, Color.WHITE)).not.toThrow()
+    expect(ctx.alphaSets.length).toBeGreaterThan(0)
+    for (const a of ctx.alphaSets) {
+      expect(a).toBeGreaterThanOrEqual(0)
+      expect(a).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('drawTrail survives NaN trail coordinates and NaN alpha', () => {
+    ghost.height = NaN
+    ghost.alpha = NaN
+    ghost.trail = [{ x: NaN, y: NaN }, { x: 10, y: 10 }]
+    const ctx = makeStrictCtx()
+    expect(() => ghost.drawTrail(ctx, Color.BLACK)).not.toThrow()
+  })
+})
+
+describe('Renderer isolates bad draws (one ghost must not kill the frame)', () => {
+  let renderer, pieceRenderer
+
+  beforeEach(() => {
+    const canvasRenderer = new CanvasRenderer(null, 800, 800)
+    pieceRenderer = new PieceRenderer(canvasRenderer)
+    const boardRenderer = new BoardRenderer(canvasRenderer)
+    renderer = new Renderer(canvasRenderer, pieceRenderer, boardRenderer)
+    let drawCount = 0
+    pieceRenderer.drawPiece = () => { drawCount++ }
+    renderer._drawCount = () => drawCount
+    renderer._resetDrawCount = () => { drawCount = 0 }
+  })
+
+  it('renderGhostPieces skips a ghost whose drawShadow throws, and still draws the attacker', () => {
+    const ctx = makeStrictCtx()
+    const bad = new GhostPiece(pieceRenderer, Piece.ROOK, Color.WHITE, 0, 0, 53)
+    bad.drawShadow = () => { throw new Error('IndexSizeError: boom') }
+
+    const attacker = new GhostPiece(pieceRenderer, Piece.QUEEN, Color.BLACK, 10, 10, 53)
+    pieceRenderer.ghostPiece = attacker
+    pieceRenderer.ghostPiece.alpha = 1
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    renderer._resetDrawCount()
+    expect(() => renderer.renderGhostPieces(ctx, [bad], null)).not.toThrow()
+    // The attacker still rendered despite the bad shadow draw
+    expect(renderer._drawCount()).toBe(1)
+    expect(warnSpy).toHaveBeenCalled()
+    warnSpy.mockRestore()
+  })
+
+  it('renderGhostPieces survives a victim ghost that throws while drawing', () => {
+    const ctx = makeStrictCtx()
+    const badVictim = new GhostPiece(pieceRenderer, Piece.PAWN, Color.WHITE, 0, 0, 53)
+    badVictim.draw = () => { throw new Error('boom: victim') }
+    pieceRenderer.victimGhostPiece = badVictim
+    pieceRenderer.victimGhostPiece.alpha = 1
+
+    const attacker = new GhostPiece(pieceRenderer, Piece.KNIGHT, Color.BLACK, 5, 5, 53)
+    pieceRenderer.ghostPiece = attacker
+    pieceRenderer.ghostPiece.alpha = 1
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    renderer._resetDrawCount()
+    expect(() => renderer.renderGhostPieces(ctx, [], null)).not.toThrow()
+    expect(renderer._drawCount()).toBe(1) // attacker drawn
+    warnSpy.mockRestore()
+  })
+
+  it('renderGhostPieces rate-limits repeated warnings for the same bad ghost', () => {
+    const ctx = makeStrictCtx()
+    const bad = new GhostPiece(pieceRenderer, Piece.BISHOP, Color.WHITE, 0, 0, 53)
+    bad.drawShadow = () => { throw new Error('always throws') }
+    pieceRenderer.ghostPiece = null
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (let i = 0; i < 10; i++) renderer.renderGhostPieces(ctx, [bad], null)
+    // Logged at most twice — a permanently broken ghost must not flood the console
+    expect(warnSpy.mock.calls.length).toBeLessThanOrEqual(2)
+    expect(bad._drawErrors).toBe(10)
+    warnSpy.mockRestore()
+  })
+
+  it('renderCaptureEffects skips an effect whose render() throws', () => {
+    const ctx = makeStrictCtx()
+    const effects = { effect: { render() { throw new Error('effect exploded') } } }
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(() => renderer.renderCaptureEffects(ctx, effects)).not.toThrow()
+    expect(warnSpy).toHaveBeenCalled()
+    warnSpy.mockRestore()
+  })
+
+  it('renderCaptureEffects still renders a healthy effect after a broken one', () => {
+    const ctx = makeStrictCtx()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    renderer.renderCaptureEffects(ctx, { effect: { render() { throw new Error('x') } } })
+    let rendered = false
+    renderer.renderCaptureEffects(ctx, { effect: { render() { rendered = true; return null } } })
+    expect(rendered).toBe(true)
+    warnSpy.mockRestore()
+  })
+})
+
+describe('AnimationManager clamps progress into [0,1] (negative-height source)', () => {
+  let renderer, pieceRenderer, canvasRenderer, boardRenderer, am, engine
+  let rafCallbacks
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('performance', { now: () => Date.now() })
+    rafCallbacks = []
+    globalThis.requestAnimationFrame = (cb) => rafCallbacks.push(cb)
+    globalThis.cancelAnimationFrame = () => {}
+
+    const canvasRendererLocal = new CanvasRenderer(null, 800, 800)
+    canvasRenderer = canvasRendererLocal
+    pieceRenderer = new PieceRenderer(canvasRenderer)
+    boardRenderer = new BoardRenderer(canvasRenderer)
+    renderer = new Renderer(canvasRenderer, pieceRenderer, boardRenderer)
+    engine = new ChessEngine()
+    engine.init()
+    boardRenderer.setPosition(engine.getPosition())
+    const timeController = new TimeController()
+    const eventBus = new EventBus()
+    const audio = { playCapture() {}, playMove() {}, playCheck() {}, playGameOver() {} }
+    am = new AnimationManager(canvasRenderer, pieceRenderer, engine, audio, timeController, eventBus)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('a first-frame rAF timestamp BEFORE startTime yields height >= 0 (not -15)', () => {
+    am.animateMove({ from: 12, to: 28, piece: Piece.PAWN, color: Color.WHITE, orientation: 1, duration: 0.28 })
+    const gp = pieceRenderer.ghostPiece
+    expect(gp).not.toBeNull()
+
+    // Simulate the browser quirk: frame timestamp 500ms in the past
+    const cbs = rafCallbacks.splice(0)
+    expect(cbs.length).toBeGreaterThan(0)
+    for (const cb of cbs) cb(performance.now() - 500)
+
+    expect(Number.isFinite(gp.height)).toBe(true)
+    expect(gp.height).toBeGreaterThanOrEqual(0)
+    expect(gp.y).toBeGreaterThanOrEqual(0)
+  })
+
+  it('a negative duration parameter cannot produce a negative height', () => {
+    am.animateMove({ from: 12, to: 28, piece: Piece.PAWN, color: Color.WHITE, orientation: 1, duration: -5 })
+    const gp = pieceRenderer.ghostPiece
+    const cbs = rafCallbacks.splice(0)
+    for (const cb of cbs) cb(performance.now() + 5000)
+    expect(gp.height).toBeGreaterThanOrEqual(0)
+  })
+
+  it('animateMove never leaves a negative height across an entire (hostile-timestamped) animation', () => {
+    am.animateMove({ from: 12, to: 28, piece: Piece.PAWN, color: Color.WHITE, orientation: 1, duration: 0.28 })
+    const gp = pieceRenderer.ghostPiece
+    let worst = 0
+    for (let frame = 0; frame < 40; frame++) {
+      const cbs = rafCallbacks.splice(0)
+      // Alternate past/future timestamps — every combination must stay sane
+      const ts = frame % 2 === 0 ? performance.now() - 1000 : performance.now() + frame * 17
+      for (const cb of cbs) cb(ts)
+      if (gp.height < worst) worst = gp.height
+    }
+    expect(worst).toBeGreaterThanOrEqual(0)
+  })
+
+  it('animateCapture clamps a heavily negative elapsed (progress never < 0)', () => {
+    // Knight on b6 takes rook on a8 → KNIGHT_CHAIN_CAPTURE
+    engine.init('r6k/8/1n6/8/8/8/8/7K w - - 0 1')
+    boardRenderer.setPosition(engine.getPosition())
+
+    am.animateCapture({
+      from: 41, to: 56, piece: Piece.KNIGHT, color: Color.BLACK,
+      orientation: 1, victimPiece: Piece.ROOK, victimColor: Color.WHITE
+    })
+    expect(am.captureEffect).not.toBeNull()
+
+    const seen = []
+    const eff = am.captureEffect
+    const origUpdate = eff.update.bind(eff)
+    eff.update = (p) => { seen.push(p); return origUpdate(p) }
+
+    // First frame arrives 10s "in the past" → raw progress would be ≈ -4
+    const cbs = rafCallbacks.splice(0)
+    for (const cb of cbs) cb(performance.now() - 10000)
+
+    expect(seen.length).toBeGreaterThan(0)
+    for (const p of seen) {
+      expect(p).toBeGreaterThanOrEqual(0)
+      expect(p).toBeLessThanOrEqual(1)
+    }
+    const gp = pieceRenderer.ghostPiece
+    if (gp) {
+      expect(gp.height).toBeGreaterThanOrEqual(0)
+    }
+  })
+
+  it('an effect with a corrupt (negative) duration still receives clamped progress', () => {
+    engine.init('r6k/8/1n6/8/8/8/8/7K w - - 0 1')
+    boardRenderer.setPosition(engine.getPosition())
+    am.animateCapture({
+      from: 41, to: 56, piece: Piece.KNIGHT, color: Color.BLACK,
+      orientation: 1, victimPiece: Piece.ROOK, victimColor: Color.WHITE
+    })
+    const eff = am.captureEffect
+    expect(eff).not.toBeNull()
+    eff.duration = -999 // corrupt the duration after setup
+
+    const seen = []
+    const origUpdate = eff.update.bind(eff)
+    eff.update = (p) => { seen.push(p); return origUpdate(p) }
+
+    const cbs = rafCallbacks.splice(0)
+    for (const cb of cbs) cb(performance.now() + 60000)
+
+    expect(seen.length).toBeGreaterThan(0)
+    for (const p of seen) {
+      expect(p).toBeGreaterThanOrEqual(0)
+      expect(p).toBeLessThanOrEqual(1)
+    }
   })
 })

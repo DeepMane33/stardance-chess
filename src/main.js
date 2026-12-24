@@ -636,76 +636,119 @@ class Game {
   loop(time) {
     if (!this.running) return
 
-    const rawDt = Math.min((time - (this._lastLoopTime || time)) / 1000, 0.1)
-    this._lastLoopTime = time
+    // THE RENDER LOOP MUST NEVER DIE. This callback is the single source of
+    // every painted frame; if it throws, requestAnimationFrame is never
+    // re-scheduled, the canvas freezes on a half-drawn frame (often with NO
+    // pieces visible because a capture blackout or ghost draw aborted the
+    // frame), and the game keeps playing "invisibly" — moves commit, sound
+    // plays, but nothing ever repaints. That was the piece-vanishing bug.
+    // So: the whole frame is guarded, the next frame is always scheduled,
+    // and transient animation state is hard-reset so a single bad ghost or
+    // effect cannot poison every subsequent frame.
+    try {
+      const rawDt = Math.min((time - (this._lastLoopTime || time)) / 1000, 0.1)
+      this._lastLoopTime = time
 
-    this.timeController.update(rawDt)
-    const scaledDt = this.timeController.getScaledDelta(rawDt)
+      this.timeController.update(rawDt)
+      const scaledDt = this.timeController.getScaledDelta(rawDt)
 
-    this._accumulator = (this._accumulator || 0) + rawDt
-    const FIXED_DT = 1 / 60
-    const MAX_SUBSTEPS = 4
-    let steps = 0
+      this._accumulator = (this._accumulator || 0) + rawDt
+      const FIXED_DT = 1 / 60
+      const MAX_SUBSTEPS = 4
+      let steps = 0
 
-    while (this._accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
-      const scaledFixedDt = FIXED_DT * this.timeController.getTimeScale()
+      while (this._accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
+        const scaledFixedDt = FIXED_DT * this.timeController.getTimeScale()
 
-      if (this.animationManager) {
-        this.animationManager.update(FIXED_DT)
+        if (this.animationManager) {
+          this.animationManager.update(FIXED_DT)
+        }
+
+        if (this.renderer.particleSystem) {
+          this.renderer.particleSystem.update(FIXED_DT)
+        }
+
+        this._accumulator -= FIXED_DT
+        steps++
+      }
+
+      this.renderer.render(
+        this.engine,
+        this.animationManager.getCamera(),
+        this.animationManager.getGhostPieces?.() || [],
+        this.animationManager.getTrails?.() || [],
+        this.animationManager.getCaptureEffects?.() || null
+      )
+
+      if (this.postProcessing) {
+        const camTransform = this.animationManager.getCamera?.()
+        let hasActivePostFx = false
+        if (camTransform) {
+          if (camTransform.chromaticAberration > 0.01) {
+            this.postProcessing.setChromatic(camTransform.chromaticAberration, 0)
+            hasActivePostFx = true
+          }
+          if (camTransform.vignette > 0.01) {
+            this.postProcessing.setVignette(camTransform.vignette)
+            hasActivePostFx = true
+          }
+          if (camTransform.screenFlash?.alpha > 0.01) {
+            this.postProcessing.setScreenFlash(camTransform.screenFlash.color, camTransform.screenFlash.alpha)
+            hasActivePostFx = true
+          }
+          if (camTransform.colorGrade) {
+            const { contrast, saturation, brightness } = camTransform.colorGrade
+            if (contrast !== 0 || saturation !== 0 || brightness !== 0) {
+              this.postProcessing.setColorGrade(contrast, saturation, brightness)
+              hasActivePostFx = true
+            }
+          }
+        }
+        if (hasActivePostFx) {
+          this.postProcessing.render(this.ctx)
+        } else {
+          this.postProcessing.reset()
+        }
       }
 
       if (this.renderer.particleSystem) {
-        this.renderer.particleSystem.update(FIXED_DT)
+        this.renderer.particleSystem.render(this.ctx)
       }
-
-      this._accumulator -= FIXED_DT
-      steps++
+    } catch (err) {
+      this._handleLoopError(err)
+    } finally {
+      // ALWAYS schedule the next frame — even after an error, even when the
+      // game is mid-animation. This is the guarantee that one bad draw call
+      // can never freeze the board again.
+      requestAnimationFrame((t) => this.loop(t))
     }
+  }
 
-    this.renderer.render(
-      this.engine,
-      this.animationManager.getCamera(),
-      this.animationManager.getGhostPieces?.() || [],
-      this.animationManager.getTrails?.() || [],
-      this.animationManager.getCaptureEffects?.() || null
-    )
-
-    if (this.postProcessing) {
-      const camTransform = this.animationManager.getCamera?.()
-      let hasActivePostFx = false
-      if (camTransform) {
-        if (camTransform.chromaticAberration > 0.01) {
-          this.postProcessing.setChromatic(camTransform.chromaticAberration, 0)
-          hasActivePostFx = true
-        }
-        if (camTransform.vignette > 0.01) {
-          this.postProcessing.setVignette(camTransform.vignette)
-          hasActivePostFx = true
-        }
-        if (camTransform.screenFlash?.alpha > 0.01) {
-          this.postProcessing.setScreenFlash(camTransform.screenFlash.color, camTransform.screenFlash.alpha)
-          hasActivePostFx = true
-        }
-        if (camTransform.colorGrade) {
-          const { contrast, saturation, brightness } = camTransform.colorGrade
-          if (contrast !== 0 || saturation !== 0 || brightness !== 0) {
-            this.postProcessing.setColorGrade(contrast, saturation, brightness)
-            hasActivePostFx = true
-          }
-        }
+  // Recover from a frame-level error without killing the game loop.
+  // Logs the first few errors (so real regressions stay visible without
+  // flooding the console), then hard-resets transient animation state so the
+  // next frame renders cleanly from static engine state instead of re-throwing.
+  _handleLoopError(err) {
+    this._loopErrorCount = (this._loopErrorCount || 0) + 1
+    if (this._loopErrorCount <= 3) {
+      console.error('[Game] Render frame error (recovered, loop keeps running):', err)
+    }
+    try {
+      // cancelAll() bumps animSeq so any in-flight animation takes its orphan
+      // cleanup path, and clears ghost/moveAnim/captureEffect — i.e. everything
+      // the renderer consults to decide what NOT to draw.
+      if (this.animationManager) {
+        this.animationManager.cancelAll()
       }
-      if (hasActivePostFx) {
-        this.postProcessing.render(this.ctx)
-      } else {
-        this.postProcessing.reset()
+      const pr = this.renderer?.pieceRenderer
+      if (pr) {
+        pr.moveAnim = null
+        pr.ghostPiece = null
+        pr.victimGhostPiece = null
       }
+    } catch (cleanupErr) {
+      // The cleanup itself must never break the loop (it runs in catch already).
     }
-
-    if (this.renderer.particleSystem) {
-      this.renderer.particleSystem.render(this.ctx)
-    }
-
-    requestAnimationFrame((t) => this.loop(t))
   }
 
   resize() {

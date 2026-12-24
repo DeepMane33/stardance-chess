@@ -134,7 +134,12 @@ export class AnimationManager {
       const seq = ++this.animSeq
       const animate = (now) => {
         const elapsed = now - gp.startTime
-        const t = Math.min(elapsed / gp.duration, 1)
+        // Clamp progress to [0,1]. A first-frame rAF timestamp can land slightly
+        // BEFORE startTime (and a caller can pass a bogus duration), which made
+        // t < 0 → Math.sin(t * PI) < 0 → NEGATIVE ghost height → ctx.ellipse()
+        // threw IndexSizeError and killed the render loop (vanishing pieces).
+        const durationMs = Number.isFinite(gp.duration) && gp.duration > 0 ? gp.duration : 280
+        const t = Math.min(Math.max(elapsed / durationMs, 0), 1)
 
         // SmoothStep ease-in-out: quick launch, gentle deceleration
         const smooth = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
@@ -200,7 +205,10 @@ export class AnimationManager {
             let settleDone = false
             const settleStart = performance.now()
             const settleAnim = (settleNow) => {
-              const st = Math.min((settleNow - settleStart) / 40, 1)
+              // Clamp: a settle timestamp before settleStart would push st < 0
+              // and produce an out-of-range alpha (canvas ignores alpha > 1,
+              // leaving stale context state behind).
+              const st = Math.min(Math.max((settleNow - settleStart) / 40, 0), 1)
               const se = 1 - Math.pow(1 - st, 3)
               gp.alpha = 1 - se
               gp.shadowAlpha = 0.15 * (1 - se)
@@ -356,13 +364,18 @@ export class AnimationManager {
       const localEffect = this.captureEffect
 
       this._impactTriggered = false
-      const effectDuration = (this.captureEffect.duration || 1.0) * 1000
       const startTime = performance.now()
 
       const seq = ++this.animSeq
       const animate = (now) => {
         const elapsed = now - startTime
-        const progress = Math.min(elapsed / effectDuration, 1)
+        // Guard the duration EVERY tick: a missing/negative/corrupt effect
+        // duration produced a negative or infinite progress, which fed negative
+        // positions, scales and arc heights into the ghost pieces (the negative
+        // height that later made ctx.ellipse() throw and killed the loop).
+        const rawDuration = Number(this.captureEffect?.duration)
+        const effectDuration = (Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 1.0) * 1000
+        const progress = Math.min(Math.max(elapsed / effectDuration, 0), 1)
 
         try {
           if (tier === CaptureTier.QUEEN_SONIDO) {

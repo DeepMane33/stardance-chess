@@ -50,6 +50,12 @@ export class GhostPiece {
 
     const trailColor = color === 1 ? '#ffffff' : '#222222'
 
+    // Sanitize inputs: a transiently negative height or a NaN alpha must not
+    // leak into canvas state (globalAlpha assignments outside [0,1] are IGNORED
+    // by the canvas, which silently leaves a stale alpha on the context).
+    const height = Number.isFinite(this.height) && this.height > 0 ? this.height : 0
+    const baseAlpha = Number.isFinite(this.alpha) ? Math.min(Math.max(this.alpha, 0), 1) : 0
+
     ctx.save()
     ctx.globalCompositeOperation = 'source-over'
 
@@ -57,7 +63,7 @@ export class GhostPiece {
       const t = i / this.trail.length
       const prev = this.trail[i - 1]
       const curr = this.trail[i]
-      const alpha = t * 0.12 * (1 - this.height * 0.5) * this.alpha
+      const alpha = Math.min(Math.max(t * 0.12 * (1 - height * 0.5) * baseAlpha, 0), 1)
 
       ctx.globalAlpha = alpha
       ctx.strokeStyle = trailColor
@@ -72,14 +78,30 @@ export class GhostPiece {
   }
 
   drawShadow(ctx) {
-    const cx = this.x + this.size / 2
-    const shadowY = this.y + this.size + 4 - this.height * 22 * 0.55
-    const shadowScale = 0.45 + this.height * 0.18
-    const shadowW = this.size * shadowScale
-    const shadowH = this.size * 0.055 * (1 + this.height * 0.6)
+    // HARDENED: ctx.ellipse() throws IndexSizeError when a radius is negative.
+    // A ghost with a transiently negative `height` (first animation frame with a
+    // slightly negative elapsed time, an interrupted effect, or a bad duration)
+    // used to throw straight out of the render loop: requestAnimationFrame was
+    // never re-scheduled, the canvas froze with NO pieces visible, and the game
+    // kept playing with sound — the "pieces vanish mid-game" bug. A draw call
+    // must NEVER throw, so every input is sanitized and every radius clamped.
+    const size = Number.isFinite(this.size) && this.size > 0 ? this.size : 1
+    const height = Number.isFinite(this.height) && this.height > 0 ? this.height : 0
+    const shadowAlpha = Number.isFinite(this.shadowAlpha)
+      ? Math.min(Math.max(this.shadowAlpha, 0), 1)
+      : 0.15
+    const x = Number.isFinite(this.x) ? this.x : 0
+    const y = Number.isFinite(this.y) ? this.y : 0
+
+    const cx = x + size / 2
+    const shadowY = y + size + 4 - height * 22 * 0.55
+    // Clamp radii to a small positive minimum — ellipse() rejects anything < 0
+    // (and a zero-radius ellipse is visually identical to a skipped one anyway).
+    const shadowW = Math.max(0.5, size * (0.45 + height * 0.18))
+    const shadowH = Math.max(0.5, size * 0.055 * (1 + height * 0.6))
 
     ctx.save()
-    ctx.globalAlpha = this.shadowAlpha * 0.5
+    ctx.globalAlpha = shadowAlpha * 0.5
     ctx.fillStyle = 'rgba(0, 0, 0, 0.5)'
     ctx.beginPath()
     ctx.ellipse(cx, shadowY, shadowW, shadowH, 0, 0, Math.PI * 2)
@@ -93,10 +115,16 @@ export class GhostPiece {
     ctx.globalCompositeOperation = 'source-over'
     for (const p of this.dustParticles) {
       if (p.alpha <= 0.01) continue
-      ctx.globalAlpha = p.alpha
+      // ctx.arc() also throws IndexSizeError for negative radii — clamp.
+      const r = Number.isFinite(p.size) ? Math.max(0, p.size) : 0
+      if (r === 0) continue
+      const alpha = Number.isFinite(p.alpha) ? Math.min(Math.max(p.alpha, 0), 1) : 0
+      const px = Number.isFinite(p.x) ? p.x : 0
+      const py = Number.isFinite(p.y) ? p.y : 0
+      ctx.globalAlpha = alpha
       ctx.fillStyle = p.color
       ctx.beginPath()
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
+      ctx.arc(px, py, r, 0, Math.PI * 2)
       ctx.fill()
     }
     ctx.restore()
