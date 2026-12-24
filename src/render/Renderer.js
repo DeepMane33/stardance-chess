@@ -76,26 +76,39 @@ export class Renderer {
 
     const pr = this.pieceRenderer
 
-    // SAFETY NET: Detect and recover from corrupted animation state
-    // If moveAnim exists but ghostPiece is missing or invisible, or vice versa,
-    // the state is corrupted - clear it and draw all pieces normally.
-    // Use Boolean() coercion so that null/undefined/0 falsey values compare as equal
-    // (the original `hasMoveAnim !== hasGhost` falsely fired whenever ghostPiece
-    // was null and moveAnim was false, both "no animation" states, spamming "corrupted"
-    // warnings and clearing valid state).
-    const hasGhost = !!(pr.ghostPiece && pr.ghostPiece.alpha > 0.01)
+    // SAFETY NET: Detect and recover from corrupted animation state.
+    // If moveAnim exists but the ghost OBJECT is missing (or vice versa), the
+    // animation's shared state was clobbered — clear it and draw all pieces
+    // normally so nothing can stay hidden.
+    //
+    // IMPORTANT: presence is judged by the OBJECT, never by alpha. Ghost alpha
+    // legitimately hits 0 mid-animation (Queen Sonido's "silent gap", victim
+    // fade-outs, the 40ms settle fade before cleanup). The old alpha-based
+    // check fired console warnings every one of those frames and NULLED the
+    // live ghost, which made the animated piece disappear for the remainder of
+    // its own animation — a second, subtler way pieces used to vanish. A ghost
+    // that is present but invisible simply means "draw the static piece", which
+    // renderStaticPieces already handles via ghostActive below.
+    const hasGhost = !!pr.ghostPiece
     const hasMoveAnim = !!pr.moveAnim
     if (hasMoveAnim !== hasGhost) {
-      // Corrupted state: one exists without the other
-      console.warn('[Renderer] Corrupted animation state detected, recovering:', {
-        hasGhost,
-        hasMoveAnim,
-        ghostAlpha: pr.ghostPiece?.alpha,
-        moveAnim: pr.moveAnim
-      })
+      // Corrupted state: one exists without the other. Warn once per burst —
+      // recovery runs below, so the next frame is consistent again and the
+      // throttle resets. Repeated corruption (a new burst) warns again.
+      if (!this._recoveryWarned) {
+        this._recoveryWarned = true
+        console.warn('[Renderer] Corrupted animation state detected, recovering:', {
+          hasGhost,
+          hasMoveAnim,
+          ghostAlpha: pr.ghostPiece?.alpha,
+          moveAnim: pr.moveAnim
+        })
+      }
       pr.ghostPiece = null
       pr.victimGhostPiece = null
       pr.moveAnim = null
+    } else {
+      this._recoveryWarned = false
     }
 
     // During animations, skip the source square (ghost covers it)
@@ -140,7 +153,12 @@ export class Renderer {
       const x = boardOffsetX + file * squareSize + offset
       const y = boardOffsetY + rank * squareSize + offset
 
-      this.pieceRenderer.drawPiece(this.ctx, piece, color, x, y, pieceSize)
+      // Isolate each static draw: if one piece's drawImage/draw call throws
+      // (e.g. a corrupt image), skip ONLY that piece instead of aborting the
+      // frame — every other piece on the board must still render.
+      this._safeDraw(this, `static piece @${sq}`, () => {
+        this.pieceRenderer.drawPiece(this.ctx, piece, color, x, y, pieceSize)
+      })
     }
   }
 
@@ -194,16 +212,17 @@ export class Renderer {
     }
   }
 
-  // Run a single ghost draw; swallow (and rate-limit-log) any error so the
-  // frame always completes. The erroring ghost is simply skipped for this
-  // frame — the board and every other piece still render.
-  _safeDraw(ghost, label, drawFn) {
+  // Run a single draw step; swallow (and rate-limit-log) any error so the
+  // frame always completes. The erroring draw is simply skipped for this
+  // frame — the board and every other piece still render. `owner` is the
+  // object that accumulates the per-target error count used for throttling.
+  _safeDraw(owner, label, drawFn) {
     try {
       drawFn()
     } catch (err) {
-      ghost._drawErrors = (ghost._drawErrors || 0) + 1
-      if (ghost._drawErrors <= 2) {
-        console.warn(`[Renderer] ${label} ghost draw skipped (frame continues):`, err)
+      owner._drawErrors = (owner._drawErrors || 0) + 1
+      if (owner._drawErrors <= 2) {
+        console.warn(`[Renderer] ${label} draw skipped (frame continues):`, err)
       }
     }
   }

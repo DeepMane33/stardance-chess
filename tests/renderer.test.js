@@ -770,3 +770,185 @@ describe('AnimationManager clamps progress into [0,1] (negative-height source)',
     }
   })
 })
+
+/**
+ * Regression tests for the safety-net false positives.
+ *
+ * The old net judged "ghost active" by `alpha > 0.01`. But ghost alpha
+ * legitimately passes through 0 during real animations:
+ *   - Queen Sonido's "silent gap" (queen deliberately invisible, p 0.14-0.30),
+ *   - victim ghost fade-outs during captures,
+ *   - the 40ms settle fade at the end of every move animation.
+ *
+ * On EVERY one of those frames the net fired `[Renderer] Corrupted animation
+ * state detected, recovering:`, then nulled the live ghost + moveAnim. The
+ * animated piece therefore vanished for the remainder of its own animation
+ * (the ghost object was gone but its rAF kept ticking a detached instance),
+ * and the console was spammed with warnings all game long.
+ *
+ * These tests guarantee:
+ *   - A present-but-invisible ghost is a LEGIT transient: no warning, no
+ *     state clobbering, and all static pieces still draw (nothing vanishes).
+ *   - True corruption (moveAnim without a ghost OBJECT, or a ghost object
+ *     without moveAnim) is still detected, recovered from, and warned about
+ *     exactly once per burst.
+ *   - The per-piece draw isolation: one throwing piece draw skips only that
+ *     piece, never the rest of the board.
+ */
+describe('Renderer safety net: corruption vs legit transients', () => {
+  let renderer, pieceRenderer, engine
+
+  beforeEach(() => {
+    const canvasRenderer = new CanvasRenderer(null, 800, 800)
+    pieceRenderer = new PieceRenderer(canvasRenderer)
+    const boardRenderer = new BoardRenderer(canvasRenderer)
+    renderer = new Renderer(canvasRenderer, pieceRenderer, boardRenderer)
+    engine = new ChessEngine()
+    engine.init()
+    boardRenderer.setPosition(engine.getPosition())
+
+    let drawn = 0
+    pieceRenderer.drawPiece = () => { drawn++ }
+    renderer._resetDrawn = () => { drawn = 0 }
+    renderer._drawnCount = () => drawn
+  })
+
+  function renderOnce() {
+    renderer._resetDrawn()
+    renderer.renderStaticPieces(engine, null)
+    return renderer._drawnCount()
+  }
+
+  it('an alpha-0 ghost (Queen Sonido silent gap) is NOT treated as corruption', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ghost = new GhostPiece(pieceRenderer, Piece.QUEEN, Color.WHITE, 10, 10, 53)
+    ghost.alpha = 0 // legitimate mid-animation invisibility
+    pieceRenderer.ghostPiece = ghost
+    pieceRenderer.moveAnim = { fromSq: 12, toSq: 28, isCapture: true }
+
+    const drawn = renderOnce()
+
+    expect(warnSpy).not.toHaveBeenCalled()
+    // The live animation state must NOT be clobbered
+    expect(pieceRenderer.ghostPiece).toBe(ghost)
+    expect(pieceRenderer.moveAnim).toEqual({ fromSq: 12, toSq: 28, isCapture: true })
+    // And nothing vanishes: with an invisible ghost every engine piece draws
+    expect(drawn).toBe(32)
+    warnSpy.mockRestore()
+  })
+
+  it('100 frames of an alpha-0 transient produce zero warnings and keep state intact', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ghost = new GhostPiece(pieceRenderer, Piece.ROOK, Color.BLACK, 0, 0, 53)
+    ghost.alpha = 0
+    pieceRenderer.ghostPiece = ghost
+    pieceRenderer.moveAnim = { fromSq: 0, toSq: 8, isCapture: false }
+
+    for (let i = 0; i < 100; i++) {
+      expect(renderOnce()).toBe(32)
+    }
+    expect(warnSpy).not.toHaveBeenCalled()
+    expect(pieceRenderer.ghostPiece).toBe(ghost)
+    expect(pieceRenderer.moveAnim).not.toBeNull()
+    warnSpy.mockRestore()
+  })
+
+  it('an alpha-0 VICTIM ghost during its fade-out is preserved', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const attacker = new GhostPiece(pieceRenderer, Piece.KNIGHT, Color.BLACK, 0, 0, 53)
+    attacker.alpha = 1
+    const victim = new GhostPiece(pieceRenderer, Piece.ROOK, Color.WHITE, 50, 50, 53)
+    victim.alpha = 0 // fading out
+    pieceRenderer.ghostPiece = attacker
+    pieceRenderer.victimGhostPiece = victim
+    pieceRenderer.moveAnim = { fromSq: 1, toSq: 16, isCapture: true }
+
+    renderOnce()
+
+    expect(warnSpy).not.toHaveBeenCalled()
+    expect(pieceRenderer.victimGhostPiece).toBe(victim)
+    expect(pieceRenderer.ghostPiece).toBe(attacker)
+    warnSpy.mockRestore()
+  })
+
+  it('TRUE corruption (moveAnim with no ghost object) still recovers — and warns exactly once', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    pieceRenderer.moveAnim = { fromSq: 8, toSq: 24, isCapture: false }
+    pieceRenderer.ghostPiece = null
+
+    const drawn = renderOnce()
+    expect(drawn).toBe(32) // pieces recovered
+    expect(pieceRenderer.moveAnim).toBeNull()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+
+    // Second frame: state is clean → no repeat warning
+    renderOnce()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    warnSpy.mockRestore()
+  })
+
+  it('warn throttle resets after recovery so a NEW corruption burst warns again', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    pieceRenderer.moveAnim = { fromSq: 8, toSq: 24, isCapture: false }
+    pieceRenderer.ghostPiece = null
+    renderOnce() // burst 1 → warn
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+
+    // Recovery left the state consistent — normal frames run clean in between
+    // (this is what resets the throttle in production).
+    renderOnce()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+
+    // Simulate a fresh, later corruption (different animation died)
+    pieceRenderer.moveAnim = { fromSq: 16, toSq: 32, isCapture: true }
+    pieceRenderer.ghostPiece = null
+    renderOnce() // burst 2 → warn
+    expect(warnSpy).toHaveBeenCalledTimes(2)
+    warnSpy.mockRestore()
+  })
+
+  it('a stale ghost OBJECT with no moveAnim is cleaned up (opposite mismatch)', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ghost = new GhostPiece(pieceRenderer, Piece.PAWN, Color.WHITE, 0, 0, 53)
+    ghost.alpha = 1
+    pieceRenderer.ghostPiece = ghost
+    pieceRenderer.moveAnim = null
+
+    const drawn = renderOnce()
+    expect(drawn).toBe(32)
+    expect(pieceRenderer.ghostPiece).toBeNull()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    warnSpy.mockRestore()
+  })
+
+  it('one throwing piece draw skips only that piece — the other 31 still render', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const realDraw = pieceRenderer.drawPiece
+    let calls = 0
+    pieceRenderer.drawPiece = (ctx, piece, color, x, y, size) => {
+      calls++
+      if (calls === 5) throw new Error('InvalidStateError: bad image')
+      return realDraw.call(pieceRenderer, ctx, piece, color, x, y, size)
+    }
+
+    const drawn = renderOnce()
+    expect(drawn).toBe(31) // exactly the throwing one was skipped
+    expect(renderer._drawErrors).toBe(1)
+    // The frame-level error was rate-limit logged, not thrown
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    warnSpy.mockRestore()
+  })
+
+  it('a permanently broken piece draw is logged at most twice, never thrown', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    pieceRenderer.drawPiece = () => { throw new Error('always broken') }
+
+    for (let i = 0; i < 10; i++) {
+      expect(() => renderOnce()).not.toThrow()
+    }
+    expect(warnSpy.mock.calls.length).toBeLessThanOrEqual(2)
+    expect(renderer._drawErrors).toBeGreaterThanOrEqual(10) // 32 broken draws per frame
+    warnSpy.mockRestore()
+  })
+})
