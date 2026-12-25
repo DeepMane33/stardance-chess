@@ -21,6 +21,14 @@ const PIECE_MAP = {
   'p': 1, 'n': 2, 'b': 3, 'r': 4, 'q': 5, 'k': 6
 }
 
+// makeMove() receives the promotion choice either as a chess.js letter ('q')
+// or as a Piece number (Piece.QUEEN === 5). Normalize both to a letter so it
+// can be handed to chess.js.
+const PROMOTION_LETTER = {
+  2: 'n', 3: 'b', 4: 'r', 5: 'q',
+  n: 'n', b: 'b', r: 'r', q: 'q'
+}
+
 export class ChessEngine extends EventBus {
   constructor() {
     super()
@@ -136,21 +144,43 @@ export class ChessEngine extends EventBus {
     const capturedPiece = move.captured ? PIECE_MAP[move.captured] : 0
     const isCapture = !!move.captured
     const isPromotion = !!move.promotion
-    
-    const san = this.chess.move(move)
-    if (!san) return { success: false, reason: 'illegal' }
-    
+
+    // chess.js generates ONE verbose move per promotion piece (in n,b,r,q
+    // order) and chess.move() applies the promotion carried by that move
+    // object — it ignores any separate choice. attemptMove() picks the first
+    // variant for the destination (the knight), so passing it straight
+    // through made EVERY promotion land as a knight regardless of what the
+    // player or Stockfish chose. Normalize the caller's choice (letter or
+    // Piece number) and override the variant before committing.
+    const promoLetter = isPromotion
+      ? (PROMOTION_LETTER[promotion] || move.promotion || 'q')
+      : null
+    const chessMove = isPromotion && promoLetter !== move.promotion
+      ? { ...move, promotion: promoLetter }
+      : move
+
+    const moveResult = this.chess.move(chessMove)
+    if (!moveResult) return { success: false, reason: 'illegal' }
+    // chess.js v1 returns a Move object, not a SAN string. Storing the object
+    // made the move list render "[object Object]" for every move (main.js
+    // passes history[].move.san straight into innerHTML).
+    const san = typeof moveResult === 'string' ? moveResult : moveResult.san
+
+    // Numeric piece code for history/replay (PIECE_MAP is letter-keyed, so
+    // the old `PIECE_MAP[promotion]` produced undefined for UI/bot input).
+    const promoCode = isPromotion ? PIECE_MAP[promoLetter] : 0
+
     this.lastMove = { from, to }
     this.history.push({ 
       position: this.getPosition(), 
-      move: { from, to, piece: PIECE_MAP[move.piece], captured: capturedPiece, promotion: isPromotion ? PIECE_MAP[promotion || move.promotion] : 0, san } 
+      move: { from, to, piece: PIECE_MAP[move.piece], captured: capturedPiece, promotion: promoCode, san } 
     })
     
     const moveData = {
       from, to,
       piece: PIECE_MAP[move.piece],
       captured: isCapture ? capturedPiece : 0,
-      promotion: isPromotion ? PIECE_MAP[promotion || move.promotion] : 0,
+      promotion: promoCode,
       san
     }
     
