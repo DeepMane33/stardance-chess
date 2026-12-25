@@ -374,6 +374,10 @@ class Game {
     this.botThinking = false
 
     this.engine.init()
+    // Never inherit a pause left behind by resign / back-to-menu: a paused
+    // engine rejects every attemptMove() with reason 'paused', which froze
+    // whole games (bot never moved, human moves silently failed).
+    this.engine.setPaused(false)
     this.renderer.boardRenderer.setPosition(this.engine.getPosition())
     this.renderer.pieceRenderer.setLastMove(-1, -1)
     this.animationManager?.cancelAll()

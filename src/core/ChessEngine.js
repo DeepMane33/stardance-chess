@@ -49,6 +49,11 @@ export class ChessEngine extends EventBus {
     this.history = []
     this.promotionPending = null
     this.lastMove = null
+    // A fresh position always starts live. Resign and "back to menu" pause the
+    // engine as an overlay freeze; without this reset every game started after
+    // either action would be permanently dead — attemptMove() would reject all
+    // moves (and the bot's replies) with reason 'paused'.
+    this.paused = false
     this.emit('position', this.getPosition())
   }
 
