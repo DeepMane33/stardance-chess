@@ -1,4 +1,4 @@
-import { ParticleSystem, ParticlePalettes } from '../animation/ParticleSystem.js'
+import { ParticleSystem } from '../animation/ParticleSystem.js'
 import { CaptureTier } from '../animation/CaptureAnimations.js'
 
 export class Renderer {
@@ -48,7 +48,7 @@ export class Renderer {
       if (cameraActive) camera.restoreTransform(ctx)
     }
 
-    if (captureEffects) {
+    if (captureEffects && !captureEffects.effect?.drawScene) {
       this.renderCaptureEffects(ctx, captureEffects)
     }
   }
@@ -120,7 +120,7 @@ export class Renderer {
     // Special handling for QUEEN_SONIDO: during the "silent gap" the ghost is invisible
     // at the source, but the queen is already at the destination in the engine.
     // Don't hide the destination square so the queen doesn't vanish.
-    const isQueenSonido = captureEffects?.tier === CaptureTier.QUEEN_SONIDO
+    const isQueenSonido = !pr.ghostPiece?.drawScene && captureEffects?.tier === CaptureTier.QUEEN_SONIDO
 
     // Special handling for KNIGHT_CHAIN_CAPTURE: during blackout, hide ALL static pieces
     // Only the knight ghost and victim ghost should be visible.
@@ -144,7 +144,7 @@ export class Renderer {
 
       // Hide engine pieces at from/to only when a ghost is actively animating them
       if (ghostActive && pr.moveAnim) {
-        if (sq === pr.moveAnim.fromSq) continue
+        if (sq === pr.moveAnim.fromSq || sq === pr.ghostPiece.castle?.square) continue
         // For QUEEN_SONIDO, don't hide destination - queen is already there
         if (!isQueenSonido && sq === pr.moveAnim.toSq) continue
       }
@@ -163,6 +163,18 @@ export class Renderer {
   }
 
   renderGhostPieces(ctx, ghostPieces, captureEffects) {
+    // One scene owns the victim, dimming layer, airborne sprite and foreground
+    // sparks. Restore the canvas even if the scene is interrupted mid-draw.
+    const scene = this.pieceRenderer.ghostPiece
+    if (scene?.drawScene) {
+      ctx.save()
+      try {
+        scene.drawScene(ctx)
+      } finally {
+        ctx.restore()
+      }
+      return
+    }
     // Draw shadows for ALL ghost pieces first (including particles).
     // Each draw is isolated: one malformed ghost (bad radius, NaN transform)
     // must never abort the rest of the frame — an exception thrown here used

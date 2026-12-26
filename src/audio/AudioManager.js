@@ -1,8 +1,16 @@
-import * as Tone from 'tone'
+let Tone
 
 export class AudioManager {
   constructor() {
     this.enabled = true
+    this.tracks = new Map()
+    if (typeof Audio !== 'undefined') {
+      for (const name of ['shrine', 'void', 'punch']) {
+        const track = new Audio('/assets/' + name + '.mp3')
+        track.volume = 0.8
+        this.tracks.set(name, track)
+      }
+    }
     this.initialized = false
     this.masterGain = null
     this.synths = {}
@@ -11,6 +19,7 @@ export class AudioManager {
   async init() {
     if (this.initialized) return
     try {
+      Tone ??= await import('tone')
       await Tone.start()
       this.masterGain = new Tone.Gain(0.5).toDestination()
 
@@ -72,7 +81,7 @@ export class AudioManager {
     try {
       // Soft wooden tap — piece placed gently
       this.synths.move.triggerAttackRelease('E5', '32n', Tone.now(), 0.3)
-    } catch (e) {}
+    } catch { /* Audio may already be suspended or disposed. */ }
   }
 
   playCapture() {
@@ -91,7 +100,7 @@ export class AudioManager {
 
       // Layer 4: Sub bass thump — the impact weight
       this.synths.captureSub.triggerAttackRelease('E1', '16n', now + 0.01, 0.5)
-    } catch (e) {}
+    } catch { /* Audio may already be suspended or disposed. */ }
   }
 
   playCheck() {
@@ -102,7 +111,7 @@ export class AudioManager {
       setTimeout(() => {
         this.synths.check.triggerAttackRelease('E6', '16n', Tone.now(), 0.3)
       }, 80)
-    } catch (e) {}
+    } catch { /* Audio may already be suspended or disposed. */ }
   }
 
   playGameOver() {
@@ -111,7 +120,7 @@ export class AudioManager {
       this.synths.gameOver.triggerAttackRelease('C4', '4n', Tone.now(), 0.3)
       setTimeout(() => this.synths.gameOver.triggerAttackRelease('G3', '4n', Tone.now(), 0.25), 200)
       setTimeout(() => this.synths.gameOver.triggerAttackRelease('E3', '2n', Tone.now(), 0.2), 400)
-    } catch (e) {}
+    } catch { /* Audio may already be suspended or disposed. */ }
   }
 
   // Legacy aliases — map to retro chess sounds
@@ -121,17 +130,28 @@ export class AudioManager {
   playExplosion() { this.playCapture() }
   playSlowMoWhoosh() { this.playMove() }
 
+  playSceneTrack(name) {
+    const track = this.tracks.get(name)
+    if (!track || !this.enabled) return
+    track.currentTime = 0
+    track.play()?.catch(() => {}) // Browser may still require a user gesture.
+    return () => track.pause()
+  }
+
   setVolume(v) {
+    for (const track of this.tracks.values()) track.volume = Math.max(0, Math.min(1, v))
     if (this.masterGain) this.masterGain.gain.rampTo(Math.max(0, Math.min(1, v)), 0.1)
   }
 
   setEnabled(enabled) {
     this.enabled = enabled
+    if (!enabled) for (const track of this.tracks.values()) track.pause()
   }
 
   dispose() {
-    Object.values(this.synths).forEach(s => { try { s.dispose() } catch (e) {} })
-    if (this.masterGain) try { this.masterGain.dispose() } catch (e) {}
+    for (const track of this.tracks.values()) track.pause()
+    Object.values(this.synths).forEach(s => { try { s.dispose() } catch { /* Audio may already be suspended or disposed. */ } })
+    if (this.masterGain) try { this.masterGain.dispose() } catch { /* Audio may already be suspended or disposed. */ }
     this.initialized = false
   }
 }

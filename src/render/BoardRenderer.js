@@ -45,7 +45,7 @@ export class BoardRenderer {
     const orientation = this.boardAppearance.orientation
 
     // Draw board background
-    ctx.fillStyle = '#262522'
+    ctx.fillStyle = '#0b1422'
     ctx.fillRect(0, 0, this.renderer.width, this.renderer.height)
 
     // Draw squares
@@ -209,12 +209,12 @@ export class BoardRenderer {
 
       const fileX = boardOffsetX + i * squareSize + squareSize * 0.88
       const fileY = boardOffsetY + 8 * squareSize - squareSize * 0.12
-      ctx.fillStyle = (i % 2 === 0) ? this.darkColor : this.lightColor
+      ctx.fillStyle = (i % 2 === 0) ? "#fff0d5" : "#7b5139"
       ctx.fillText(orientation === -1 ? String.fromCharCode(104 - i) : fileChar, fileX, fileY)
 
       const rankX = boardOffsetX + squareSize * 0.12
       const rankY = boardOffsetY + i * squareSize + squareSize * 0.12
-      ctx.fillStyle = (i % 2 === 0) ? this.lightColor : this.darkColor
+      ctx.fillStyle = (i % 2 === 0) ? "#7b5139" : "#fff0d5"
       ctx.fillText(orientation === -1 ? String(i + 1) : rankChar, rankX, rankY)
     }
   }

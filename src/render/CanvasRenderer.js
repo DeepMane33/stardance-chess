@@ -13,7 +13,9 @@ export class CanvasRenderer {
   resize(width, height) {
     this.width = width
     this.height = height
-    const boardSize = Math.min(width, height - 120) * 0.92
+    // Leave room for the horizontal tool row on compact screens.
+    const compact = width <= 680 || width <= height || height <= 510
+    const boardSize = Math.max(8, Math.min(width, height - (compact ? 202 : 120)) * 0.92)
     this.squareSize = boardSize / 8
     this.boardOffsetX = (width - boardSize) / 2
     this.boardOffsetY = (height - boardSize) / 2

@@ -7,7 +7,8 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: true,
     rollupOptions: {
-      input: 'index.html'
+      input: 'index.html',
+      output: { manualChunks: { three: ['three'] } }
     }
   },
   server: {

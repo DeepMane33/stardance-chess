@@ -3,11 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="preload" href="/assets/punch-type.woff2" as="font" type="font/woff2" crossorigin>
   <title>Stardance Chess</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/ui/styles.css">
 </head>
 <body>
@@ -18,45 +16,75 @@
 
   <!-- Loading Screen -->
   <div id="loading-screen">
-    <div class="loading-title">Stardance Chess</div>
-    <p class="loading-subtitle">Initializing cinematic experience...</p>
-    <div class="loading-bar-container">
-      <div class="loading-bar"></div>
+    <div class="boot-medallion">
+      <img id="boot-knight" src="/assets/pieces/wn.png" alt="">
     </div>
-    <p class="loading-text">Loading assets...</p>
-    <div class="loading-spinner"></div>
+    <div class="loading-title">Stardance Chess</div>
+    <div class="loading-bar-container"><div class="loading-bar"></div></div>
+    <p class="loading-text" role="status">Preparing the board…</p>
   </div>
 
-  <!-- Main Menu -->
   <div id="main-menu" class="screen">
-    <div class="menu-logo">
-      <svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <linearGradient id="loadGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" style="stop-color:#ffd700" />
-            <stop offset="100%" style="stop-color:#b8860b" />
-          </linearGradient>
-        </defs>
-        <path d="M64 8 C64 8 80 20 76 40 L72 70 C72 90 56 90 56 70 L52 40 C48 20 64 8 64 8 Z" fill="url(#loadGrad)" stroke="#1a1a2e" stroke-width="3"/>
-        <path d="M60 25 C60 25 68 30 64 45 C60 30 60 25 60 25 Z" fill="#fff8dc" opacity="0.8"/>
-        <circle cx="64" cy="100" r="28" fill="url(#loadGrad)" opacity="0.8"/>
+    <div class="lobby">
+      <svg class="north-star" viewBox="0 0 120 50" aria-hidden="true">
+        <path fill="currentColor" d="M60 0Q62 22 78 25Q62 27 60 50Q58 27 42 25Q58 22 60 0M30 19L32 23L36 25L32 27L30 31L28 27L24 25L28 23ZM90 19L92 23L96 25L92 27L90 31L88 27L84 25L88 23Z"/>
       </svg>
+      <h1 class="menu-title">Stardance <span>Chess</span></h1>
+      <div class="menu-buttons">
+        <button class="btn btn-primary" data-action="play">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4Q6 2 8 3L21 11Q22 12 21 13L8 21Q6 22 6 20Z"/></svg>
+          Play chess
+        </button>
+        <button class="btn btn-secondary" data-action="open-history">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></svg>
+          Match history
+        </button>
+        <button class="btn gallery-link" data-action="gallery">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 3Q11 12 19 13Q11 14 10 23Q9 14 1 13Q9 12 10 3ZM19 1V9M15 5H23"/></svg>
+          Move gallery
+        </button>
+      </div>
+      <div class="menu-rating">Your rating <strong id="menu-elo">1200</strong></div>
     </div>
-    <h1 class="menu-title">Stardance Chess</h1>
-    <p class="menu-subtitle">Play chess with cinematic flair</p>
+  </div>
 
-    <div class="menu-buttons">
-      <button class="btn btn-primary" data-action="play">
-        <span>&#9823;</span> Play
-      </button>
-      <button class="btn btn-secondary" data-action="open-history">
-        <span>&#9776;</span> History
-      </button>
-    </div>
-
-    <div class="menu-rating">
-      <div class="menu-rating-label">Your Rating</div>
-      <div class="menu-rating-value" id="menu-elo">1500</div>
+  <div id="gallery" class="screen">
+    <div class="gallery-layout">
+      <div class="gallery-options">
+        <h2 class="section-title">Move gallery</h2>
+        <div class="gallery-tabs">
+          <button data-group="captures" aria-pressed="true">Captures</button>
+          <button data-group="moves" aria-pressed="false">Moves &amp; checks</button>
+        </div>
+        <div class="gallery-list" id="captures">
+          <button data-demo="shrine">Malevolent Shrine</button>
+          <button data-demo="void">Infinite Void</button>
+          <button data-demo="knockout">Serious Punch</button>
+          <button data-demo="ambush">Knight dive</button>
+          <button data-demo="split">Board split</button>
+          <button data-demo="slash">Queen blade</button>
+          <button data-demo="bishop">Acid spear</button>
+          <button data-demo="rook">Thunder rook</button>
+          <button data-demo="flame">Pawn comet</button>
+          <button data-demo="king">King’s decree</button>
+        </div>
+        <div class="gallery-list" id="moves" hidden>
+          <button data-demo="knight">Knight check</button>
+          <button data-demo="queen">Queen check</button>
+          <button data-demo="hop">Knight leap</button>
+          <button data-demo="drift">Queen glide</button>
+          <button data-demo="glide">Bishop mist</button>
+          <button data-demo="tower">Rook dash</button>
+          <button data-demo="pawn">Pawn sprint</button>
+          <button data-demo="stride">King’s step</button>
+        </div>
+        <div class="gallery-meter"><progress id="demo-progress" value="0" max="1" aria-label="Animation progress"></progress><span id="demo-duration"></span></div>
+        <div class="gallery-nav">
+          <button class="btn btn-secondary btn-small" data-action="close-gallery">Back</button>
+          <button class="btn btn-primary btn-small" data-action="repeat">Replay</button>
+        </div>
+      </div>
+      <canvas id="demo-board" width="800" height="800" aria-label="Move preview"></canvas>
     </div>
   </div>
 
@@ -89,16 +117,16 @@
   <div id="mode-select" class="screen">
     <h2 class="section-title">Choose Mode</h2>
     <div class="mode-cards">
-      <div class="mode-card" data-action="select-bot">
-        <div class="mode-icon">&#9823;</div>
-        <div class="mode-name">vs Bot</div>
-        <div class="mode-desc">Play against the computer with adjustable difficulty</div>
-      </div>
-      <div class="mode-card" data-action="select-friend">
-        <div class="mode-icon">&#9818;</div>
-        <div class="mode-name">vs Friend</div>
-        <div class="mode-desc">Play locally with a friend on the same device</div>
-      </div>
+      <button class="mode-card" data-action="select-bot">
+        <span class="mode-icon">&#9822;</span>
+        <span class="mode-name">vs Bot</span>
+        <span class="mode-desc">Choose from four difficulty levels</span>
+      </button>
+      <button class="mode-card" data-action="select-friend">
+        <span class="mode-icon">&#9818;</span>
+        <span class="mode-name">vs Friend</span>
+        <span class="mode-desc">Take turns on this device</span>
+      </button>
     </div>
     <button class="btn btn-secondary btn-small" data-action="back-to-menu">Back</button>
   </div>
@@ -107,31 +135,31 @@
   <div id="time-control" class="screen">
     <h2 class="section-title">Time Control</h2>
     <div class="time-cards">
-      <div class="time-card" data-time="600" data-action="select-time">
-        <div class="time-value">10</div>
-        <div class="time-unit">min</div>
-        <div class="time-label">Rapid</div>
-      </div>
-      <div class="time-card" data-time="300" data-action="select-time">
-        <div class="time-value">5</div>
-        <div class="time-unit">min</div>
-        <div class="time-label">Blitz</div>
-      </div>
-      <div class="time-card" data-time="180" data-action="select-time">
-        <div class="time-value">3</div>
-        <div class="time-unit">min</div>
-        <div class="time-label">Blitz</div>
-      </div>
-      <div class="time-card" data-time="60" data-action="select-time">
-        <div class="time-value">1</div>
-        <div class="time-unit">min</div>
-        <div class="time-label">Bullet</div>
-      </div>
-      <div class="time-card" data-time="0" data-action="select-time">
-        <div class="time-value">&infin;</div>
-        <div class="time-unit"></div>
-        <div class="time-label">No Clock</div>
-      </div>
+      <button class="time-card" data-time="600" data-action="select-time">
+        <span class="time-value">10</span>
+        <span class="time-unit">min</span>
+        <span class="time-label">Rapid</span>
+      </button>
+      <button class="time-card" data-time="300" data-action="select-time">
+        <span class="time-value">5</span>
+        <span class="time-unit">min</span>
+        <span class="time-label">Blitz</span>
+      </button>
+      <button class="time-card" data-time="180" data-action="select-time">
+        <span class="time-value">3</span>
+        <span class="time-unit">min</span>
+        <span class="time-label">Blitz</span>
+      </button>
+      <button class="time-card" data-time="60" data-action="select-time">
+        <span class="time-value">1</span>
+        <span class="time-unit">min</span>
+        <span class="time-label">Bullet</span>
+      </button>
+      <button class="time-card" data-time="0" data-action="select-time">
+        <span class="time-value">&infin;</span>
+        <span class="time-unit"></span>
+        <span class="time-label">No Clock</span>
+      </button>
     </div>
     <button class="btn btn-secondary btn-small" data-action="back-to-mode-select">Back</button>
   </div>
@@ -140,22 +168,22 @@
   <div id="bot-difficulty" class="screen">
     <h2 class="section-title">Bot Difficulty</h2>
     <div class="difficulty-cards">
-      <div class="diff-card" data-difficulty="beginner" data-action="select-difficulty">
-        <div class="diff-name">Beginner</div>
-        <div class="diff-elo">~800 ELO</div>
-      </div>
-      <div class="diff-card" data-difficulty="intermediate" data-action="select-difficulty">
-        <div class="diff-name">Intermediate</div>
-        <div class="diff-elo">~1200 ELO</div>
-      </div>
-      <div class="diff-card" data-difficulty="advanced" data-action="select-difficulty">
-        <div class="diff-name">Advanced</div>
-        <div class="diff-elo">~1600 ELO</div>
-      </div>
-      <div class="diff-card" data-difficulty="expert" data-action="select-difficulty">
-        <div class="diff-name">Expert</div>
-        <div class="diff-elo">~2000 ELO</div>
-      </div>
+      <button class="diff-card" data-difficulty="beginner" data-action="select-difficulty">
+        <span class="diff-name">Beginner</span>
+        <span class="diff-elo">~800 ELO</span>
+      </button>
+      <button class="diff-card" data-difficulty="intermediate" data-action="select-difficulty">
+        <span class="diff-name">Intermediate</span>
+        <span class="diff-elo">~1200 ELO</span>
+      </button>
+      <button class="diff-card" data-difficulty="advanced" data-action="select-difficulty">
+        <span class="diff-name">Advanced</span>
+        <span class="diff-elo">~1600 ELO</span>
+      </button>
+      <button class="diff-card" data-difficulty="expert" data-action="select-difficulty">
+        <span class="diff-name">Expert</span>
+        <span class="diff-elo">~2000 ELO</span>
+      </button>
     </div>
     <button class="btn btn-secondary btn-small" data-action="back-to-mode-select">Back</button>
   </div>
@@ -164,16 +192,16 @@
   <div id="color-select" class="screen">
     <h2 class="section-title">Choose Your Color</h2>
     <div class="color-cards">
-      <div class="color-card" data-color="white" data-action="select-color">
-        <div class="color-icon">&#9814;</div>
-        <div class="color-name">White</div>
-        <div class="color-desc">Move first</div>
-      </div>
-      <div class="color-card" data-color="black" data-action="select-color">
-        <div class="color-icon">&#9820;</div>
-        <div class="color-name">Black</div>
-        <div class="color-desc">Move second</div>
-      </div>
+      <button class="color-card" data-color="white" data-action="select-color">
+        <span class="color-icon">&#9814;</span>
+        <span class="color-name">White</span>
+        <span class="color-desc">Move first</span>
+      </button>
+      <button class="color-card" data-color="black" data-action="select-color">
+        <span class="color-icon">&#9820;</span>
+        <span class="color-name">Black</span>
+        <span class="color-desc">Move second</span>
+      </button>
     </div>
     <button class="btn btn-secondary btn-small" data-action="back-to-difficulty">Back</button>
   </div>
@@ -207,16 +235,17 @@
 
     <!-- Tool buttons -->
     <div class="hud-tools">
-      <button class="btn-icon" data-action="toggle-sound" title="Toggle Sound">&#9834;</button>
-      <button class="btn-icon" data-action="flip-board" title="Flip Board">&#8645;</button>
-      <button class="btn-icon" data-action="undo-move" title="Undo Move">&#8630;</button>
-      <button class="btn-icon" data-action="toggle-moves" title="Move List">&#9776;</button>
-      <button class="btn-icon" data-action="share-game" title="Share Game">&#128279;</button>
-      <button class="btn-icon" data-action="resign-game" title="Resign">&#9872;</button>
-      <button class="btn-icon" data-action="back-to-menu-game" title="Menu">&#8962;</button>
+      <button class="btn-icon" data-action="toggle-sound" title="Toggle Sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9H7L12 5V19L7 15H3ZM16 8Q20 12 16 16M19 5Q25 12 19 19"/></svg></button>
+      <button class="btn-icon" data-action="flip-board" title="Flip Board"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4V20M2 8L6 4L10 8M18 20V4M14 16L18 20L22 16"/></svg></button>
+      <button class="btn-icon" data-action="undo-move" title="Undo Move"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10H14A5 5 0 0 1 14 20H10M10 4L4 10L10 16"/></svg></button>
+      <button class="btn-icon" data-action="toggle-moves" title="Move List"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6H5M9 6H20M4 12H5M9 12H20M4 18H5M9 18H20"/></svg></button>
+      <button class="btn-icon" data-action="share-game" title="Share Game"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14A4.5 4.5 0 0 1 10 8L14 4A4.5 4.5 0 0 1 20 10L17 13M14 10A4.5 4.5 0 0 1 14 16L10 20A4.5 4.5 0 0 1 4 14L7 11"/></svg></button>
+      <button class="btn-icon" data-action="resign-game" title="Resign"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4C10 1 14 7 20 4V14C14 17 10 11 5 14"/></svg></button>
+      <button class="btn-icon" data-action="back-to-menu-game" title="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10L12 3L21 10V21H15V14H9V21H3Z"/></svg></button>
     </div>
 
     <!-- Replay controls (hidden during live play) -->
+    <div class="replay-details"><span id="replay-info"></span><span id="replay-progress"></span></div>
     <div class="replay-controls" id="replay-controls">
       <button class="btn-icon replay-btn" data-action="replay-start" title="Start">&#9198;</button>
       <button class="btn-icon replay-btn" data-action="replay-back" title="Previous Move">&#9664;</button>

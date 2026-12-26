@@ -10,6 +10,7 @@ export class UIManager {
   init() {
     this.screens = {
       loading: document.getElementById('loading-screen'),
+      gallery: document.getElementById('gallery'),
       mainMenu: document.getElementById('main-menu'),
       modeSelect: document.getElementById('mode-select'),
       botDifficulty: document.getElementById('bot-difficulty'),
@@ -113,6 +114,8 @@ export class UIManager {
     if (resultEl) resultEl.textContent = result.title || 'Game Over'
     if (detailEl) detailEl.textContent = result.detail || ''
 
+    if (changeEl) changeEl.hidden = !result.rated
+    if (newEl) newEl.hidden = !result.rated
     if (changeEl) {
       const change = ratingChange
       changeEl.textContent = change > 0 ? `+${change}` : change < 0 ? `${change}` : '0'
@@ -274,7 +277,6 @@ export class UIManager {
   }
 
   renderHistory(matches, stats) {
-    const statsEl = document.getElementById('history-stats')
     if (stats) {
       const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val }
       set('stat-total', stats.total)
@@ -300,8 +302,9 @@ export class UIManager {
       const date = new Date(m.date)
       const dateStr = date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       const modeLabel = m.mode === 'bot' ? `vs ${DIFFICULTY_NAMES[m.difficulty] || 'Bot'}` : 'vs Friend'
-      const resultLabel = m.result === 'win' ? 'Won' : m.result === 'loss' ? 'Lost' : 'Draw'
-      const badge = m.result === 'win' ? 'W' : m.result === 'loss' ? 'L' : 'D'
+      const resultLabel = m.result === 'win' ? 'Won' : m.result === 'loss' ? 'Lost' :
+        m.winner === 'white' ? 'White won' : m.winner === 'black' ? 'Black won' : 'Draw'
+      const badge = m.result === 'win' ? 'W' : m.result === 'loss' ? 'L' : m.winner ? '♟' : 'D'
       const change = m.ratingChange || 0
       const changeStr = change > 0 ? `+${change}` : change < 0 ? `${change}` : '0'
       const changeClass = change > 0 ? 'positive' : change < 0 ? 'negative' : 'draw'

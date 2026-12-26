@@ -1,6 +1,5 @@
 import { EventBus } from '../utils/EventBus.js'
-import { Square, Piece } from '../core/ChessTypes.js'
-import { CaptureTier, resolveCaptureTier } from '../animation/CaptureAnimations.js'
+import { Piece } from '../core/ChessTypes.js'
 
 export class InputManager extends EventBus {
   constructor(canvas, engine, renderer, animationManager) {
@@ -119,22 +118,8 @@ export class InputManager extends EventBus {
     }
 
     const pos = this.engine.getPosition()
-    const isCapture = pos.board[to] !== Piece.NONE
     const piece = pos.board[from]
     const color = pos.colors[from]
-    const orientation = this.renderer.boardRenderer.boardAppearance.orientation
-
-    // Capture victim info BEFORE engine move changes the board
-    const victimPiece = isCapture ? pos.board[to] : 0
-    const victimColor = isCapture ? pos.colors[to] : 0
-
-    // Clear any leftover ghost pieces from previous animations
-    this.renderer.pieceRenderer.ghostPiece = null
-    this.renderer.pieceRenderer.victimGhostPiece = null
-    // Also drop any stale moveAnim left over from a previous move; without this,
-    // the engine state changes BEFORE the new animation sets its own moveAnim,
-    // and a stale moveAnim can briefly hide the wrong squares during render frames.
-    this.renderer.pieceRenderer.moveAnim = null
 
     // Execute engine move first
     let result
@@ -165,19 +150,7 @@ export class InputManager extends EventBus {
     this.clearSelection()
     this.updateBoardAfterMove(result.move)
 
-    // Animate as cosmetic overlay (engine state already committed)
-    let animationPromise
-    if (isCapture) {
-      animationPromise = this.animationManager.animateCapture({
-        from, to, piece, color, orientation, isCapture: true,
-        victimPiece, victimColor,
-        onImpact: null
-      }).catch((e) => { console.error('Capture animation error:', e); throw e })
-    } else {
-      animationPromise = this.animationManager.animateMove({
-        from, to, piece, color, orientation, duration: 0.28
-      }).catch((e) => { console.warn('Move animation error:', e) })
-    }
+    const animationPromise = this.animateCommitted(result.move, pos)
     this.currentAnimation = animationPromise
     this.emit('move', { from, to, move: result.move, animationPromise })
   }
@@ -188,13 +161,6 @@ export class InputManager extends EventBus {
     this.promotionPending = null
 
     const pos = this.engine.getPosition()
-    const piece = pos.board[from]
-    const color = pos.colors[from]
-    const isCapture = pos.board[to] !== Piece.NONE
-    const victimPiece = isCapture ? pos.board[to] : 0
-    const victimColor = isCapture ? pos.colors[to] : 0
-    const orientation = this.renderer.boardRenderer.boardAppearance.orientation
-
     const pieceMap = { q: Piece.QUEEN, r: Piece.ROOK, b: Piece.BISHOP, n: Piece.KNIGHT }
     const promotionPiece = pieceMap[pieceChar] || Piece.QUEEN
 
@@ -203,21 +169,16 @@ export class InputManager extends EventBus {
       this.clearSelection()
       this.updateBoardAfterMove(result.move)
 
-      let animationPromise
-      if (isCapture) {
-        animationPromise = this.animationManager.animateCapture({
-          from, to, piece, color, orientation, isCapture: true,
-          victimPiece, victimColor,
-          onImpact: null
-        }).catch((e) => { console.warn('Promo capture animation error:', e) })
-      } else {
-        animationPromise = this.animationManager.animateMove({
-          from, to, piece, color, orientation, duration: 0.28
-        }).catch((e) => { console.warn('Promo move animation error:', e) })
-      }
+      const animationPromise = this.animateCommitted(result.move, pos)
       this.currentAnimation = animationPromise
       this.emit('move', { from, to, move: result.move, animationPromise })
     }
+  }
+
+  animateCommitted(move, before) {
+    const orientation = this.renderer.boardRenderer.boardAppearance.orientation
+    return this.animationManager.playCommitted(move, before, orientation)
+      .catch(error => console.warn('Move animation error', error))
   }
 
   updateBoardAfterMove(moveResult) {
